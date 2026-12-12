@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Card, DailyStat, ProfileId, ReviewState, Settings } from './types';
-import { DEFAULT_SHEETS_CSV_URL } from './types';
+import { DEFAULT_PUBLISHED_TIERED_CSV_URL, DEFAULT_SHEETS_CSV_URL } from './types';
 import { getAllCards, getAllStats, putCards, putDailyStats, putReviewStates, getSettings, saveSettings } from './db';
 import { getActiveProfile, isProfileId } from './profile';
 
@@ -34,6 +34,7 @@ export interface UserProgressRow {
   xp: number | null;
   streak: number | null;
   last_study_date: string | null;
+  theme_hex?: string | null;
   updated_at: string | null;
 }
 
@@ -270,6 +271,99 @@ function resolveProfile(arg?: ProfileId | Settings): ProfileId {
   return getActiveProfile();
 }
 
+function isDefaultCsvUrl(url: string): boolean {
+  const u = url.trim();
+  return !u || u === DEFAULT_SHEETS_CSV_URL || u === DEFAULT_PUBLISHED_TIERED_CSV_URL;
+}
+
+/** Read-only fetch of this profile's cloud row (null when absent). */
+async function readCloudRow(profile: ProfileId): Promise<UserProgressRow | null> {
+  const { url, key } = getSupabaseConfig();
+  if (!url || !key) throw new Error('Cloud sync is not configured.');
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('You are offline — connect to the internet to load cloud progress.');
+  }
+  const supabase = getClient(url, key);
+  const { data, error } = await supabase
+    .from('user_progress')
+    .select('*')
+    .eq('user_id', profile)
+    .maybeSingle<UserProgressRow>();
+  if (error) throw new Error(cloudErrorMessage(error, 'could not read your progress'));
+  return data ?? null;
+}
+
+export interface HydrationResult {
+  profile: ProfileId;
+  status: 'restored' | 'empty' | 'error';
+  message: string;
+  learnedCards: number;
+}
+
+/**
+ * Cloud-first hydration for fresh browsers/devices: ALWAYS query
+ * public.user_progress for this profile and await the result BEFORE the app
+ * renders deck percentages or uploads anything.
+ *
+ * Pull-only — it never writes, so empty local state can never clobber
+ * non-empty cloud progress. Restores into IndexedDB: card content + review
+ * states (cards_state), daily stats, sheets_csv_url, xp, streak,
+ * last_study_date, and theme_hex. Callers then merge the fetched CSV with the
+ * restored card states so rings and tiers show correctly on first load.
+ */
+export async function hydrateFromCloudFirst(profile: ProfileId): Promise<HydrationResult> {
+  try {
+    const row = await readCloudRow(profile);
+    const remoteReviews = normalizeCardsState(row?.cards_state);
+    const remoteStats = normalizeStats(row?.stats);
+    const hasAnything = Boolean(
+      row && (Object.keys(remoteReviews).length > 0 || remoteStats.length > 0 || (row.xp ?? 0) > 0)
+    );
+
+    if (!hasAnything) {
+      return { profile, status: 'empty', message: 'Starting fresh — no cloud progress yet.', learnedCards: 0 };
+    }
+
+    const remoteCards = normalizeCardContents(row?.cards_state);
+    if (remoteCards.length > 0) await putCards(remoteCards, profile);
+    await putReviewStates(remoteReviews, profile);
+    await putDailyStats(remoteStats, profile);
+
+    const settings = await getSettings(profile);
+    const remoteCsvUrl = (row?.sheets_csv_url || '').trim();
+    const learnedCards = Object.values(remoteReviews).filter((r) => (r.strength ?? 0) >= 5).length;
+
+    await saveSettings(
+      {
+        ...settings,
+        xp: Math.max(settings.xp ?? 0, row?.xp ?? 0),
+        streak: Math.max(settings.streak ?? 0, row?.streak ?? 0),
+        lastStudyDate: row?.last_study_date || settings.lastStudyDate,
+        themeHex: row?.theme_hex || settings.themeHex || '',
+        // Adopt the cloud's sheet link whenever this device is still on a default.
+        sheetsCsvUrl: isDefaultCsvUrl(settings.sheetsCsvUrl) && remoteCsvUrl ? remoteCsvUrl : settings.sheetsCsvUrl,
+        lastCloudSyncAt: Date.now(),
+        profileId: profile,
+      },
+      profile
+    );
+
+    return {
+      profile,
+      status: 'restored',
+      message: 'Synced from cloud',
+      learnedCards,
+    };
+  } catch (e) {
+    return {
+      profile,
+      status: 'error',
+      message: e instanceof Error ? e.message : 'Could not load cloud progress.',
+      learnedCards: 0,
+    };
+  }
+}
+
 /**
  * Sync the active profile's progress with `public.user_progress`
  * (one row per user_id: 'CB' / 'Guest').
@@ -339,6 +433,7 @@ export async function syncProgressWithSupabase(
 
   const xp = Math.max(settings.xp ?? 0, remoteRow?.xp ?? 0);
   const streak = Math.max(settings.streak ?? 0, remoteRow?.streak ?? 0);
+  const themeHex = settings.themeHex?.trim() || '';
   const studyDates = [settings.lastStudyDate, remoteRow?.last_study_date]
     .filter((d): d is string => Boolean(d && String(d).trim()))
     .sort();
@@ -349,11 +444,7 @@ export async function syncProgressWithSupabase(
   let pulledCsvUrl: string | null = null;
   let sheetsCsvUrl = settings.sheetsCsvUrl || '';
   const remoteCsvUrl = (remoteRow?.sheets_csv_url || '').trim();
-  if (
-    remoteCsvUrl &&
-    remoteCsvUrl !== sheetsCsvUrl &&
-    (!sheetsCsvUrl || sheetsCsvUrl === DEFAULT_SHEETS_CSV_URL)
-  ) {
+  if (remoteCsvUrl && remoteCsvUrl !== sheetsCsvUrl && isDefaultCsvUrl(sheetsCsvUrl)) {
     sheetsCsvUrl = remoteCsvUrl;
     pulledCsvUrl = remoteCsvUrl;
   }
@@ -369,6 +460,7 @@ export async function syncProgressWithSupabase(
       streak,
       lastStudyDate,
       sheetsCsvUrl: sheetsCsvUrl || settings.sheetsCsvUrl,
+      themeHex,
       lastCloudSyncAt: Date.now(),
       profileId: profile,
     },
@@ -398,6 +490,7 @@ export async function syncProgressWithSupabase(
     xp,
     streak,
     last_study_date: lastStudyDate ?? null,
+    theme_hex: themeHex || null,
     updated_at: new Date().toISOString(),
   };
 

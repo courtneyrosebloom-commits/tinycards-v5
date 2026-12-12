@@ -2,9 +2,27 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Brand ramp defaults (indigo). The per-user theme engine overrides these
+   custom properties at runtime with the user's hex hue; semantic status
+   colors (gold/green/orange/red) are hard-coded and never read these. */
+:root {
+  --brand-50: #eef2ff;
+  --brand-100: #e0e7ff;
+  --brand-200: #c7d2fe;
+  --brand-300: #a5b4fc;
+  --brand-400: #818cf8;
+  --brand-500: #4f46e5;
+  --brand-600: #4338ca;
+  --brand-700: #3730a3;
+  --brand-800: #312e81;
+  --brand-900: #1e1b4b;
+  --theme-hex: #4f46e5;
+}
+
 @layer base {
   html {
     -webkit-tap-highlight-color: transparent;
+    transition: background-color 300ms ease;
   }
   body {
     overscroll-behavior-y: none;
@@ -42,6 +60,9 @@
   }
   .summary-card-enter {
     animation: card-enter 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .theme-fade {
+    transition: background-color 300ms ease, color 300ms ease, border-color 300ms ease, box-shadow 300ms ease;
   }
 }
 

@@ -1,5 +1,5 @@
 import type { Card, CardPack, DailyStat, ImageBlob, ProfileReviewRecord, ProfileId, ReviewState, Settings, StoredDailyStat } from './types';
-import { DEFAULT_SHEETS_CSV_URL } from './types';
+import { DEFAULT_PUBLISHED_TIERED_CSV_URL } from './types';
 import { getActiveProfile, isProfileId, PROFILES } from './profile';
 
 const DB_NAME = 'tinycards-db';
@@ -451,7 +451,7 @@ function defaultSettings(profile: ProfileId): Settings {
   return {
     key: settingsKeyFor(profile),
     profileId: profile,
-    sheetsCsvUrl: DEFAULT_SHEETS_CSV_URL,
+    sheetsCsvUrl: DEFAULT_PUBLISHED_TIERED_CSV_URL,
     scoreSyncUrl: '',
     autoSync: true,
     streak: 0,
@@ -462,7 +462,7 @@ function defaultSettings(profile: ProfileId): Settings {
 function normalizeSettings(s: Partial<Settings>, profile: ProfileId): Settings {
   const merged: Settings = { ...defaultSettings(profile), ...s, key: settingsKeyFor(profile), profileId: profile };
   if (!merged.sheetsCsvUrl || !merged.sheetsCsvUrl.trim()) {
-    merged.sheetsCsvUrl = DEFAULT_SHEETS_CSV_URL;
+    merged.sheetsCsvUrl = DEFAULT_PUBLISHED_TIERED_CSV_URL;
   }
   return merged;
 }

@@ -83,7 +83,15 @@ export interface Settings {
   xp: number;
   soundEnabled?: boolean; // synthesized SFX + sparkles (per profile)
   inputMode?: InputMode; // preferred question input mode (per profile)
+  themeHex?: string; // per-profile accent color, e.g. '#7C3AED' (empty = default)
 }
+
+/**
+ * Published tiered master deck CSV, used when a fresh browser has no saved
+ * sheet link yet. Overridable any time in Settings.
+ */
+export const DEFAULT_PUBLISHED_TIERED_CSV_URL =
+  'https://docs.google.com/spreadsheets/d/e/2PACX-1vSKj3egDKkW_Kr7wcZ61v2T-PcjqYZmbo5_p_4rf4pKuSnwLg8xuK7Rkz6z-vyTBEAJjGaqqSvhnQ9H/pub?gid=0&single=true&output=csv';
 
 export const DEFAULT_SHEETS_CSV_URL =
   'https://docs.google.com/spreadsheets/d/e/2PACX-1vSKj3egDKkW_Kr7wcZ61v2T-PcjqYZmbo5_p_4rf4pKuSnwLg8xuK7Rkz6z-vyTBEAJjGaqqSvhnQ9H/pub?gid=0&single=true&output=csv';

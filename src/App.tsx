@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Plus,
   WifiOff,
+  Cloud,
   Search,
   Play,
   Target,
@@ -16,7 +17,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import type { Card, CardPack, DeckInfo, InputMode, SessionMode } from '@/lib/types';
-import { DEFAULT_SHEETS_CSV_URL, MAX_STRENGTH } from '@/lib/types';
+import { DEFAULT_PUBLISHED_TIERED_CSV_URL, DEFAULT_SHEETS_CSV_URL, MAX_STRENGTH } from '@/lib/types';
 import { getAllCards, getSettings, getAllPacks, putPack, deletePack } from '@/lib/db';
 import { deckMasteryPct, masteryLevel, pickWeakest } from '@/lib/srs';
 import { DeckCard, MasteryRing } from '@/components/DeckCard';
@@ -29,10 +30,11 @@ import { CardBrowser } from '@/components/CardBrowser';
 import { CustomPacksScreen } from '@/components/CustomPacksScreen';
 import { ProfilePicker } from '@/components/ProfilePicker';
 import { syncFromCsv, fetchCsv } from '@/lib/sync';
-import { filterToUnlockedTiers } from '@/lib/tiers';
+import { filterToUnlockedTiers, computeTiers, cardTier, getTierScope } from '@/lib/tiers';
 import { getActiveProfile, setActiveProfile, PROFILES } from '@/lib/profile';
 import type { ProfileId } from '@/lib/profile';
-import { syncProgressWithSupabase } from '@/lib/supabaseSync';
+import { hydrateFromCloudFirst, syncProgressWithSupabase } from '@/lib/supabaseSync';
+import { applyTheme, settingsThemeHex } from '@/lib/theme';
 
 type Tab = 'home' | 'packs' | 'stats' | 'settings';
 
@@ -52,6 +54,9 @@ export default function App() {
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [activeProfile, setActiveProfileState] = useState<ProfileId>(() => getActiveProfile());
   const [loaded, setLoaded] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+  const [hydrationNote, setHydrationNote] = useState<string | null>(null);
+  const [hydrationLearned, setHydrationLearned] = useState(0);
   const [showProfilePicker, setShowProfilePicker] = useState(() => !sessionStorage.getItem('tinydeck.profileSelected'));
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const cloudRunningRef = useRef(false);
@@ -68,6 +73,44 @@ export default function App() {
     setLoaded(true);
     return { cards: c, settings: s };
   }, []);
+
+  // Cloud-first hydration: ALWAYS query the cloud row for this profile and
+  // await it BEFORE rendering deck percentages or uploading anything, so an
+  // empty local state can never overwrite cloud progress. After restoring,
+  // re-pull the sheet (defaulting to the published tiered master CSV) and
+  // merge it with the restored review states so rings/tiers show correctly.
+  const hydrateProfile = useCallback(
+    async (profile: ProfileId) => {
+      setHydrated(false);
+      setHydrationNote(null);
+      setHydrationLearned(0);
+      const result = await hydrateFromCloudFirst(profile);
+      const s = await getSettings(profile);
+      const sheetUrl = (s.sheetsCsvUrl || DEFAULT_PUBLISHED_TIERED_CSV_URL).trim();
+      if (result.status !== 'error' && navigator.onLine && sheetUrl) {
+        try {
+          const csv = await fetchCsv(sheetUrl);
+          await syncFromCsv(csv, undefined, profile);
+        } catch {
+          // Hydration already restored local state; sheet refresh can retry later.
+        }
+      }
+      await refresh(profile);
+      setHydrated(true);
+      setHydrationNote(result.message);
+      setHydrationLearned(result.learnedCards);
+      if (result.status === 'restored') {
+        setTimeout(() => setHydrationNote((n) => (n === result.message ? null : n)), 6000);
+      }
+      return result;
+    },
+    [refresh]
+  );
+
+  // Apply the profile's theme color whenever settings change.
+  useEffect(() => {
+    applyTheme(settingsThemeHex(settings));
+  }, [settings]);
 
   const doCloudSync = useCallback(
     async (silent: boolean, profile?: ProfileId) => {
@@ -98,7 +141,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    refresh();
+    void hydrateProfile(activeProfile);
     const on = () => setOnline(true);
     const off = () => setOnline(false);
     window.addEventListener('online', on);
@@ -107,21 +150,23 @@ export default function App() {
       window.removeEventListener('online', on);
       window.removeEventListener('offline', off);
     };
-  }, [refresh]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // Cloud sync once per profile after local data has loaded and we're online.
+  // Cloud upload-sync once per profile, only AFTER cloud-first hydration has
+  // finished (so a fresh browser merges instead of uploading empty state).
   useEffect(() => {
-    if (!loaded || !online) return;
+    if (!loaded || !hydrated || !online) return;
     if (cloudAttemptedRef.current.has(activeProfile)) return;
     cloudAttemptedRef.current.add(activeProfile);
     void doCloudSync(true, activeProfile);
-  }, [loaded, online, activeProfile, doCloudSync]);
+  }, [loaded, hydrated, online, activeProfile, doCloudSync]);
 
   // Silent auto-sync when online (and immediately on a fresh device with 0 cards).
   // IMPORTANT: only run after IndexedDB settings/cards have finished loading —
   // `cards.length === 0` before loading would look exactly like a fresh device.
   useEffect(() => {
-    if (!loaded || !settings) return;
+    if (!loaded || !hydrated || !settings) return;
     const sheetUrl = (settings.sheetsCsvUrl || DEFAULT_SHEETS_CSV_URL).trim();
     if (!settings.autoSync || !sheetUrl || !online || syncing) return;
     const isEmptyDevice = cards.length === 0;
@@ -129,7 +174,7 @@ export default function App() {
     if (!isEmptyDevice && !isStale) return;
     doSync(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, online, settings?.autoSync, settings?.sheetsCsvUrl, settings?.lastSyncAt, cards.length]);
+  }, [loaded, hydrated, online, settings?.autoSync, settings?.sheetsCsvUrl, settings?.lastSyncAt, cards.length]);
 
   const decks = useMemo<DeckInfo[]>(() => {
     const map = new Map<string, DeckInfo>();
@@ -214,10 +259,10 @@ export default function App() {
     setCards([]);
     setSettingsState(null);
     setSyncMsg(null);
+    cloudAttemptedRef.current.delete(next);
     setShowProfilePicker(false);
     sessionStorage.setItem('tinydeck.profileSelected', 'true');
-    await refresh(next);
-    void doCloudSync(true, next);
+    await hydrateProfile(next);
   }
 
   function openProfilePicker() {
@@ -238,10 +283,11 @@ export default function App() {
     );
   }
 
-  if (!settings) {
+  if (!settings || !hydrated) {
     return (
-      <div className="min-h-screen bg-brand-50 flex items-center justify-center">
+      <div className="min-h-screen bg-brand-50 flex flex-col items-center justify-center gap-3">
         <RefreshCw className="animate-spin text-brand-500" size={28} />
+        <p className="text-sm text-slate-500">Loading your progress from the cloud...</p>
       </div>
     );
   }
@@ -287,7 +333,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-brand-50 pb-24 font-sans text-slate-800">
       {/* Header */}
-      <header className="sticky top-0 z-20 bg-gradient-to-b from-brand-600 to-brand-500 text-white rounded-b-3xl px-5 pt-6 pb-5 shadow-lg shadow-brand-900/20">
+      <header className="sticky top-0 z-20 bg-gradient-to-b from-brand-600 to-brand-500 text-white rounded-b-3xl px-5 pt-6 pb-5 shadow-lg shadow-black/20">
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-extrabold tracking-tight flex items-center gap-2">
@@ -338,6 +384,12 @@ export default function App() {
           <div className="mt-3 flex items-center gap-1.5 text-xs bg-white/15 rounded-lg px-2.5 py-1.5 w-fit">
             <WifiOff size={13} /> Offline — everything still works
           </div>
+        )}
+        {hydrationNote && online && (
+          <p className="mt-2 text-[11px] text-brand-100 flex items-center gap-1.5">
+            <Cloud size={12} /> {hydrationNote}
+            {hydrationNote === 'Synced from cloud' ? ` · ${hydrationLearned} cards learned` : ''}
+          </p>
         )}
       </header>
 
@@ -478,7 +530,19 @@ export default function App() {
                       deck={d}
                       cards={deckCards}
                       mastery={deckMasteryPct(deckCards)}
-                      onStudy={() => setSessionStart({ cards: deckCards, title: d.name })}
+                      onStudy={() => {
+                        // Honor the deck's picked tier scope (right-side + selector) when studying.
+                        const scope = getTierScope(activeProfile, d.name);
+                        const tiers = computeTiers(deckCards);
+                        const max = tiers.reduce((m, t) => (t.unlocked ? t.tier : m), 1);
+                        const scoped =
+                          scope === null
+                            ? deckCards
+                            : deckCards.filter((c) =>
+                                scope === 'all' ? cardTier(c) <= max : cardTier(c) === scope
+                              );
+                        setSessionStart({ cards: scoped.length > 0 ? scoped : deckCards, title: d.name });
+                      }}
                       onPracticeTiers={(tcards, ttitle) => setSessionStart({ cards: tcards, title: ttitle })}
                       profile={activeProfile}
                     />

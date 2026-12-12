@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { RefreshCw, Download, Upload, Link2, CheckCircle2, AlertCircle, Clock, Cloud, Users } from 'lucide-react';
+import { RefreshCw, Download, Upload, Link2, CheckCircle2, AlertCircle, Clock, Cloud, Users, Palette } from 'lucide-react';
 import type { Card, ProfileId, Settings } from '@/lib/types';
 import { saveSettings, exportBackup, importBackup } from '@/lib/db';
 import { syncFromCsv, parseCsv } from '@/lib/sync';
 import { PROFILES } from '@/lib/profile';
+import { DEFAULT_THEME_HEX, isValidHex, normalizeHex } from '@/lib/theme';
 
 interface Props {
   settings: Settings;
@@ -39,6 +40,28 @@ export function SettingsScreen({
   const [msg, setMsg] = useState<string | null>(null);
   const [isError, setIsError] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
+  const [themeHex, setThemeHex] = useState(settings.themeHex || '');
+  useEffect(() => {
+    setThemeHex(settings.themeHex || '');
+  }, [settings.themeHex, activeProfile]);
+
+  async function saveThemeHex(value: string) {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      await saveSettings({ ...settings, themeHex: '' }, activeProfile);
+      onRefresh();
+      return;
+    }
+    if (!isValidHex(trimmed)) {
+      setMsg('Theme color must be a hex code like #7C3AED');
+      setIsError(true);
+      setTimeout(() => setMsg(null), 6000);
+      return;
+    }
+    await saveSettings({ ...settings, themeHex: normalizeHex(trimmed) }, activeProfile);
+    setThemeHex(normalizeHex(trimmed));
+    onRefresh();
+  }
 
   async function saveUrl() {
     await saveSettings({ ...settings, sheetsCsvUrl: url.trim() }, activeProfile);
@@ -226,6 +249,67 @@ export function SettingsScreen({
             className="w-5 h-5 accent-brand-500"
           />
         </label>
+      </div>
+
+      {/* Theme color */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+        <h3 className="font-bold text-sm text-slate-700 flex items-center gap-2">
+          <Palette size={16} className="text-brand-500" /> Theme color (hex)
+        </h3>
+        <p className="text-xs text-slate-500 leading-relaxed">
+          Pick an accent color for “{activeProfile}” — buttons, tabs, headers, and page tint all follow it. Saved per
+          profile and synced to the cloud. Gold, green, orange, and red progress colors always stay the same.
+        </p>
+        <div className="flex items-center gap-3">
+          <label
+            className="relative w-11 h-11 rounded-xl border border-slate-200 shadow-sm shrink-0 cursor-pointer overflow-hidden"
+            style={{ backgroundColor: themeHex && isValidHex(themeHex) ? themeHex : DEFAULT_THEME_HEX }}
+            aria-label="Pick theme color"
+          >
+            <input
+              type="color"
+              value={themeHex && isValidHex(themeHex) ? normalizeHex(themeHex) : DEFAULT_THEME_HEX}
+              onChange={(e) => {
+                setThemeHex(e.target.value.toUpperCase());
+                void saveThemeHex(e.target.value);
+              }}
+              className="absolute inset-0 opacity-0 cursor-pointer"
+            />
+          </label>
+          <input
+            value={themeHex}
+            onChange={(e) => setThemeHex(e.target.value)}
+            onBlur={() => void saveThemeHex(themeHex)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void saveThemeHex(themeHex);
+            }}
+            placeholder={DEFAULT_THEME_HEX}
+            className="flex-1 border border-slate-200 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-brand-400 uppercase"
+          />
+        </div>
+        <div className="flex gap-2">
+          {['#7C3AED', '#FF4FA3', '#0EA5E9', '#10B981', '#F97316', '#EF4444'].map((preset) => (
+            <button
+              key={preset}
+              onClick={() => {
+                setThemeHex(preset);
+                void saveThemeHex(preset);
+              }}
+              aria-label={`Theme ${preset}`}
+              className="w-7 h-7 rounded-full border border-white shadow-sm ring-1 ring-slate-200 active:scale-110 transition-transform"
+              style={{ backgroundColor: preset }}
+            />
+          ))}
+          <button
+            onClick={() => {
+              setThemeHex('');
+              void saveThemeHex('');
+            }}
+            className="ml-auto text-xs font-bold text-slate-500 underline underline-offset-2"
+          >
+            Reset to Default
+          </button>
+        </div>
       </div>
 
       {/* Backup */}
