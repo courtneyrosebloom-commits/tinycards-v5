@@ -1,12 +1,16 @@
+import { useState } from 'react';
 import { Play, Award } from 'lucide-react';
 import type { Card, DeckInfo, ProfileId } from '@/lib/types';
 import { CardImage } from '@/components/CardImage';
+import { TierRoadmap } from '@/components/TierRoadmap';
+import { getTierScope, setTierScope, type TierScope } from '@/lib/tiers';
 
 interface Props {
   deck: DeckInfo;
   cards: Card[];
   mastery: number; // 0-100
   onStudy: () => void;
+  onPracticeTiers?: (cards: Card[], title: string) => void;
   profile?: ProfileId;
 }
 
@@ -59,7 +63,12 @@ export function MasteryRing({ pct }: { pct: number }) {
   );
 }
 
-export function DeckCard({ deck, cards, mastery, onStudy, profile }: Props) {
+export function DeckCard({ deck, cards, mastery, onStudy, onPracticeTiers, profile }: Props) {
+  const [tierScope, setTierScopeState] = useState<TierScope | null>(() => getTierScope(profile, deck.name));
+  function changeScope(scope: TierScope) {
+    setTierScopeState(scope);
+    setTierScope(profile, deck.name, scope);
+  }
   const due = cards.filter((c) => c.dueAt <= Date.now()).length;
   const preview = cards.find((c) => c.frontImage || c.backImage);
   const tier = masteryTier(mastery);
@@ -96,6 +105,15 @@ export function DeckCard({ deck, cards, mastery, onStudy, profile }: Props) {
       >
         <Play size={15} fill="currentColor" /> Study this deck
       </button>
+      {onPracticeTiers && (
+        <TierRoadmap
+          deckName={deck.name}
+          cards={cards}
+          scope={tierScope}
+          onScopeChange={changeScope}
+          onPractice={onPracticeTiers}
+        />
+      )}
     </div>
   );
 }

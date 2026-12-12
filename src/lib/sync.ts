@@ -93,6 +93,7 @@ export async function syncFromCsv(
   const iBack = idx('back_text');
   const iBackImg = idx('back_image');
   const iHint = idx('hint');
+  const iDifficulty = idx('difficulty') !== -1 ? idx('difficulty') : idx('level') !== -1 ? idx('level') : idx('tier');
 
   if (iId === -1 || iFront === -1 || iBack === -1) {
     throw new Error('Sheet must have columns: id, deck, tags, front_text, front_image, back_text, back_image, hint');
@@ -118,6 +119,8 @@ export async function syncFromCsv(
     const frontImage = iFrontImg !== -1 ? (row[iFrontImg] || '').trim() || undefined : undefined;
     const backImage = iBackImg !== -1 ? (row[iBackImg] || '').trim() || undefined : undefined;
     const hint = iHint !== -1 ? (row[iHint] || '').trim() || undefined : undefined;
+    const rawDifficulty = iDifficulty !== -1 ? Number((row[iDifficulty] || '').trim()) : NaN;
+    const difficulty = Number.isFinite(rawDifficulty) && rawDifficulty >= 1 ? Math.floor(rawDifficulty) : 1;
 
     const prev = byId.get(id) ?? byContent.get(contentKey(deck, frontText)) ?? byContent.get(contentKey(deck, backText));
     if (prev) {
@@ -132,6 +135,7 @@ export async function syncFromCsv(
         frontImage,
         backImage,
         hint,
+        difficulty,
         updatedAt: Date.now(),
       });
       result.updated++;
@@ -145,6 +149,7 @@ export async function syncFromCsv(
         frontImage,
         backImage,
         hint,
+        difficulty,
         strength: 0,
         reviewCount: 0,
         correctCount: 0,

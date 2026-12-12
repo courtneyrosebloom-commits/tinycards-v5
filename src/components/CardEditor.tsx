@@ -105,6 +105,7 @@ export function CardEditor({ card, profile, decks, allTags, onClose, onSaved }: 
   const [backText, setBackText] = useState(card?.backText || '');
   const [backImage, setBackImage] = useState(card?.backImage);
   const [hint, setHint] = useState(card?.hint || '');
+  const [difficulty, setDifficulty] = useState(card?.difficulty ?? 1);
   const [saving, setSaving] = useState(false);
   const id = card?.id || `card-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -122,6 +123,7 @@ export function CardEditor({ card, profile, decks, allTags, onClose, onSaved }: 
       backText: backText.trim(),
       backImage,
       hint: hint.trim() || undefined,
+      difficulty,
       strength: existing?.strength ?? 0,
       reviewCount: existing?.reviewCount ?? 0,
       correctCount: existing?.correctCount ?? 0,
@@ -223,6 +225,24 @@ export function CardEditor({ card, profile, decks, allTags, onClose, onSaved }: 
             onChange={(e) => setHint(e.target.value)}
             className="mt-1.5 w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-brand-400"
           />
+        </div>
+
+        <div>
+          <label className="text-xs font-bold text-slate-500 uppercase tracking-wide">Difficulty tier</label>
+          <div className="mt-1.5 flex gap-2">
+            {[1, 2, 3].map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setDifficulty(t)}
+                className={`flex-1 font-bold text-sm rounded-xl py-2.5 border-2 transition-colors ${
+                  difficulty === t ? 'bg-brand-50 border-brand-500 text-brand-700' : 'bg-white border-slate-200 text-slate-500'
+                }`}
+              >
+                Tier {t}
+              </button>
+            ))}
+          </div>
         </div>
 
         <button

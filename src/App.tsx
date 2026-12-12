@@ -11,7 +11,6 @@ import {
   Search,
   Play,
   Target,
-  User,
   Users,
   Package,
   BookOpen,
@@ -30,6 +29,7 @@ import { CardBrowser } from '@/components/CardBrowser';
 import { CustomPacksScreen } from '@/components/CustomPacksScreen';
 import { ProfilePicker } from '@/components/ProfilePicker';
 import { syncFromCsv, fetchCsv } from '@/lib/sync';
+import { filterToUnlockedTiers } from '@/lib/tiers';
 import { getActiveProfile, setActiveProfile, PROFILES } from '@/lib/profile';
 import type { ProfileId } from '@/lib/profile';
 import { syncProgressWithSupabase } from '@/lib/supabaseSync';
@@ -172,6 +172,9 @@ export default function App() {
     [cards, search, activeTag]
   );
 
+  // Default sessions practice only unlocked difficulty tiers; "Browse" still shows everything.
+  const unlockedCards = useMemo(() => filterToUnlockedTiers(filteredCards), [filteredCards]);
+
   async function doSync(silent: boolean) {
     const profile = activeProfileRef.current;
     const sheetUrl = (settings?.sheetsCsvUrl || DEFAULT_SHEETS_CSV_URL).trim();
@@ -276,8 +279,8 @@ export default function App() {
     );
   }
 
-  const dueCount = filteredCards.filter((c) => c.dueAt <= Date.now()).length;
-  const weakest = pickWeakest(cards, 10);
+  const dueCount = unlockedCards.filter((c) => c.dueAt <= Date.now()).length;
+  const weakest = pickWeakest(unlockedCards, 10);
   const mastered = cards.filter((c) => c.strength === MAX_STRENGTH).length;
   const totalStreak = settings.streak;
 
@@ -408,7 +411,7 @@ export default function App() {
             <div className="mt-3 space-y-2.5">
               <button
                 disabled={dueCount === 0 || filteredCards.length === 0}
-                onClick={() => setSessionStart({ cards: filteredCards, title: 'Study session' })}
+                onClick={() => setSessionStart({ cards: unlockedCards, title: 'Study session' })}
                 className="w-full bg-amber-400 disabled:bg-slate-200 disabled:text-slate-400 active:bg-amber-500 text-slate-900 disabled:text-slate-400 font-bold rounded-2xl py-4 px-5 shadow-sm flex items-center justify-between transition-colors"
               >
                 <span className="flex items-center gap-2">
@@ -476,6 +479,7 @@ export default function App() {
                       cards={deckCards}
                       mastery={deckMasteryPct(deckCards)}
                       onStudy={() => setSessionStart({ cards: deckCards, title: d.name })}
+                      onPracticeTiers={(tcards, ttitle) => setSessionStart({ cards: tcards, title: ttitle })}
                       profile={activeProfile}
                     />
                   );

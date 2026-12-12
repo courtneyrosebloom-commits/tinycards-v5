@@ -9,6 +9,8 @@ export interface Card {
   backText: string;
   backImage?: string;
   hint?: string;
+  /** Difficulty tier from the CSV's difficulty/level/tier column (default 1). */
+  difficulty?: number;
   // Memory model
   strength: number; // 0-5
   reviewCount: number;

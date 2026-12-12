@@ -316,6 +316,7 @@ export async function putCards(cards: Card[], profile?: ProfileId): Promise<void
               backText: card.backText,
               backImage: card.backImage,
               hint: card.hint,
+              difficulty: card.difficulty ?? 1,
               updatedAt: card.updatedAt ?? Date.now(),
             }
           : { ...card };
